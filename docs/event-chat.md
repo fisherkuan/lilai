@@ -1,0 +1,9 @@
+# Chat in an event
+
+Moved from CLAUDE.md. Open this before changing event chat.
+
+- `server/event-chat.js` - One thread per event (`event_messages`, `event_message_likes`). Posting needs a signed-in email (`lilai_session`), so a name in the thread is backed by an address; the address is never sent to anyone, and a message carries a Host mark only when its address is the event's `host_email`. The name is the address's one name (`contacts.name`), never typed in the chat: the sign-in page asks for it right after the emailed link when there is none (Skip for now), and the chat shows "Posting as Ann · Change" (to `/me?next=/#chat-<id>`, which goes back after Save) or "Add your name to post." (a post without a name is 409 on `name`). A name belongs to its address, not to a message: changing it (Save on `/me`, or making an event while signed in) renames every message that address wrote (`author_name`, through `contacts.setName`'s `onRename` hook, `chat.renameAuthor`), and for a week the messages read "Bob (was Ann)" (`chat_prev_name`, `chat_renamed_at`; within the week the note keeps the name from before the first change, changing back clears it, capitals alone add none, and it is measured against the messages, so clearing the name first does not hide a change). The threads that changed get an `event_message` `renamed`. The chat's sign-in link is the same link with `next` (`requestSignIn(..., { next })`), which brings the person back to the thread
+- The author edits or deletes their own message; the host removes any from the management page. Likes are open to anyone, one per device key, stored as a hash. Limits: 10 posts a minute per address, 30 per network, 120 likes a minute per network
+- Messages are deleted 180 days after their event (checked every six hours). Delete my email keeps the messages under their name and takes the address off them, so nobody can change them any more
+- Readable by anyone, approval events included, like the guest list
+

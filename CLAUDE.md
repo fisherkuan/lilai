@@ -90,10 +90,8 @@ Central configuration file with:
 Lilai owns events; Google calendars are published copies. The full rules live in `docs/events.md`. Open it before changing event creation, edits, publishing or the host page.
 
 ### Chat in an event
-- `server/event-chat.js` - One thread per event (`event_messages`, `event_message_likes`). Posting needs a signed-in email (`lilai_session`), so a name in the thread is backed by an address; the address is never sent to anyone, and a message carries a Host mark only when its address is the event's `host_email`. The name is the address's one name (`contacts.name`), never typed in the chat: the sign-in page asks for it right after the emailed link when there is none (Skip for now), and the chat shows "Posting as Ann · Change" (to `/me?next=/#chat-<id>`, which goes back after Save) or "Add your name to post." (a post without a name is 409 on `name`). A name belongs to its address, not to a message: changing it (Save on `/me`, or making an event while signed in) renames every message that address wrote (`author_name`, through `contacts.setName`'s `onRename` hook, `chat.renameAuthor`), and for a week the messages read "Bob (was Ann)" (`chat_prev_name`, `chat_renamed_at`; within the week the note keeps the name from before the first change, changing back clears it, capitals alone add none, and it is measured against the messages, so clearing the name first does not hide a change). The threads that changed get an `event_message` `renamed`. The chat's sign-in link is the same link with `next` (`requestSignIn(..., { next })`), which brings the person back to the thread
-- The author edits or deletes their own message; the host removes any from the management page. Likes are open to anyone, one per device key, stored as a hash. Limits: 10 posts a minute per address, 30 per network, 120 likes a minute per network
-- Messages are deleted 180 days after their event (checked every six hours). Delete my email keeps the messages under their name and takes the address off them, so nobody can change them any more
-- Readable by anyone, approval events included, like the guest list
+
+The chat rules (sign-in, names, limits, retention) live in `docs/event-chat.md`. Open it before changing `server/event-chat.js` or the chat UI.
 
 ### RSVP System
 - Actions: "add" (RSVP yes) or "remove" (cancel RSVP)
@@ -113,22 +111,8 @@ WebSocket server runs on same HTTP server as Express. Broadcast messages:
 Clients connect via WebSocket and listen for these messages to update UI without refresh.
 
 ### Environment Variables
-Required in `.env`:
-- `DATABASE_URL` - PostgreSQL connection string (format: postgresql://user:password@host:port/database)
-- `DONATION_IBAN`, `DONATION_ACCOUNT_HOLDER` - Optional. Bank details on the Donate page; set both or neither. An invalid IBAN stops startup
-- `DONATION_BIC`, `DONATION_REFERENCE`, `DONATION_PAY_LINK` - Optional: BIC, transfer message (default "Lilai donation"), an https card-payment link such as revolut.me
-- `RESEND_API_KEY` - Optional. Without it feedback is saved but not emailed
-- `FEEDBACK_EMAIL_TO` - Optional, comma-separated; overrides the default inbox `lilai@fisherkuan.com`
-- `FEEDBACK_EMAIL_FROM` - Optional. Needs a domain verified in Resend, else the default `onboarding@resend.dev` only delivers to the Resend account's own address
-- `NOTIFY_EMAIL_FROM` - Optional. Sender of sign-in links; falls back to `FEEDBACK_EMAIL_FROM`. Without `RESEND_API_KEY` the page answers 503
-- `GOOGLE_SERVICE_ACCOUNT_JSON` - A Google service account key (the JSON file, or base64 of it) that publishes events to the Google calendars and runs the one-time import. Share every calendar in `config/app.json` with its `client_email` ("Make changes to events"); the address is logged at startup. Without it events still work in Lilai and their copies wait. A value that does not parse stops startup
-- `GOOGLE_MAPS_API_KEY` - Optional. A Google Cloud API key with Places API (New) enabled; turns on Google Maps search in Where and on `/admin/places`. The key may be restricted to the website `lilai.fisherkuan.com` ("Websites" in Cloud Console): the server sends `publicUrl` as Referer. A local run with `PUBLIC_URL=localhost` is then refused, so test search against production's address or with an unrestricted key. Each search is one billed Autocomplete request (10,000 free a month); cap the daily quota in Cloud Console so it cannot bill
-- `ADMIN_EMAILS` - Optional, comma-separated. Who may sign in to the admin (default `lilai@fisherkuan.com`). Taking an address off ends its sessions. Admins may also make events in every restricted calendar
-- `CALENDAR_WRITERS` - Who may make events in a restricted calendar: `TSA=a@x.be,b@y.be`, several calendars split by `;`. Kept out of `config/app.json` because the repo is public
-- `ADMIN_API_KEY` - Optional. Sent as `X-Admin-Key`, it still opens the admin APIs, for scripts; the pages use the sign-in
-- `PUBLIC_URL` - Optional. Overrides `publicUrl` (local runs)
-- `PORT` - Server port (default: 3000)
-- `NODE_ENV` - Set to "production" to enable SSL for PostgreSQL
+
+Every env var is listed in `docs/environment-variables.md`; open it before adding or changing one. Keys and bank details stay in env vars, never `config/app.json` (public repo).
 
 ## Coding Conventions
 
@@ -161,31 +145,8 @@ The booking queue design and rules live in `docs/booking-queue.md`. Open it befo
 
 ## Release flow
 
-Feature branches open their PRs against `staging`, never `main`. Several merged PRs are tried together on `staging` locally: there is no staging Heroku app (it would cost $5–12 a month). When `staging` holds a complete version, a release PR merges `staging` into `main`, and Heroku deploys `main` to production by itself within a few minutes of the merge (no `git push heroku`). Fixes made on `main` directly are merged back into `staging` straight after.
-
-To try `staging`, run it against its own scratch database, never `event_attendance` or production, and without the production keys, so nothing reaches people:
-```bash
-createdb lilai_staging   # once
-git checkout staging
-DATABASE_URL=postgresql://localhost/lilai_staging PUBLIC_URL=http://localhost:3100 PORT=3100 GOOGLE_SERVICE_ACCOUNT_JSON= npm start
-```
-- No `GOOGLE_SERVICE_ACCOUNT_JSON` while `config/app.json` lists the real calendars. Without it, events stay in the local database and the legacy feed only reads Google
-- No `BOOKING_SUBMIT=live`, so booking requests stop short of KU Leuven (`not_sent`)
-- No `RESEND_API_KEY`, so feedback is saved and never emailed
+Feature branches open their PRs against `staging`, never `main`; a release PR merges `staging` into `main` and Heroku deploys it. Open `docs/release-and-deployment.md` before a release or before trying `staging` (use a scratch database, never production).
 
 ## Deployment Notes
 
-Taking the calendars over (once, when this lands in production):
-1. Create a Google Cloud service account with the Calendar API enabled; set its key as `GOOGLE_SERVICE_ACCOUNT_JSON` on `lilai-eu`
-2. Share each of the three calendars with the service account's email, "Make changes to events"
-3. Deploy. On boot each calendar is imported (`[import]` lines in the log) and upcoming events are re-published
-4. Make the calendars read-only in Google: remove other people's edit access (the Leuven Taiwanese Google Group on 揪團啦, organizers on SportsCenter, TSA managers on TSA); keep "See all event details" for the public
-5. Set who may add TSA events: `heroku config:set -a lilai-eu CALENDAR_WRITERS="TSA=<emails>"`
-
-
-- Designed for Heroku-style deployment (Procfile present)
-- Production is the Heroku app `lilai-eu` (region eu, Basic dyno) serving `lilai.fisherkuan.com` (DNS on Cloudflare, DNS only). Its database is the Heroku Postgres `essential-0` add-on in eu-west-1, with daily backups at 04:00 Brussels (`heroku pg:backups -a lilai-eu`). The Supabase `lilai` project is a paused leftover, not production. Moved from the US app `lilai` on 2026-10-22
-- PostgreSQL required in production (DATABASE_URL must be set)
-- Static files served from `public/` directory
-- WebSocket requires HTTP server support (not just Express)
-- SSL automatically enabled for PostgreSQL when NODE_ENV=production
+Production is Heroku app `lilai-eu`; the calendar take-over steps and hosting facts live in `docs/release-and-deployment.md`. Open it before changing deploy or production config.
