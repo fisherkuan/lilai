@@ -147,6 +147,8 @@ The booking queue design and rules live in `docs/booking-queue.md`. Open it befo
 
 Feature branches open their PRs against `staging`, never `main`; a release PR merges `staging` into `main` and Heroku deploys it. Open `docs/release-and-deployment.md` before a release or before trying `staging` (use a scratch database, never production).
 
+A tiny change (a copy tweak or a one-line fix, a few lines with no logic or schema change) is committed directly on `staging` and pushed, with no feature branch and no PR. Larger work still goes branch, then PR against `staging`. `main` stays gated: only the release PR from `staging` reaches it.
+
 ## Deployment Notes
 
 Production is Heroku app `lilai-eu`; the calendar take-over steps and hosting facts live in `docs/release-and-deployment.md`. Open it before changing deploy or production config.
