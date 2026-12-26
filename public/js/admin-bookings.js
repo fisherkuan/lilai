@@ -23,7 +23,7 @@
      *
      * Bump it when changing anything in public/js or public/css/booking.css.
      */
-    const BUILD = '2026-12-26a';
+    const BUILD = '2026-12-26b';
 
     const { BRUSSELS, MONTHS, SPORT_CARD_MISSING } = window.bookingShared;
     const MINUTE = 60000;
