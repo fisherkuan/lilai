@@ -353,6 +353,19 @@
     overflow-wrap: anywhere;
 }
 
+/* A waiting slot that cannot go out as it is. The 44px tap area is around the words. */
+.bq-trouble {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -8px 0;
+    font-size: var(--meta);
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
 /* Load-bearing: this line is what stops "sent" being read as "booked". Never faint. */
 .bq-outcome {
     display: flex;
@@ -741,7 +754,12 @@
     border-top: var(--rule) solid var(--ink);
 }
 
-.bs-next, .bs-wide { flex: 1 1 auto; }
+/* Growing is for the footer's row. In the body's column it would grow the button's height. */
+.bs-footer .bs-next, .bs-footer .bs-wide { flex: 1 1 auto; }
+.bs-body .bs-wide { flex: none; }
+@media (min-width: 640px) {
+    .bs-body .bs-wide { align-self: flex-start; }
+}
 
 .bs-error {
     margin: 0 var(--gutter);
@@ -1179,6 +1197,10 @@ select.bs-unit { flex: none; width: 150px; max-width: none; }
     color: var(--ink-2);
 }
 
+.bd-headline p.bd-cause { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+
+.bd-card .bs-field + .btn { margin-top: var(--s4); }
+
 .bd-card {
     margin-top: var(--s3);
     padding: var(--s5) var(--s4);
@@ -1265,7 +1287,7 @@ select.bs-unit { flex: none; width: 150px; max-width: none; }
     :root:not([data-theme="light"]) .bq-fold-btn::before {
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23f2f2ee' stroke-width='1.5'%3E%3Cpath d='M6 1v10M1 6h10'/%3E%3C/svg%3E");
     }
-    :root:not([data-theme="light"]) select.bs-input {
+    :root:not([data-theme="light"]) :is(.bs-select, .bs-time-input, select.bs-input) {
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f2f2ee' stroke-width='1.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
     }
 }
@@ -1274,7 +1296,7 @@ select.bs-unit { flex: none; width: 150px; max-width: none; }
 :root[data-theme="dark"] .bq-fold-btn::before {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23f2f2ee' stroke-width='1.5'%3E%3Cpath d='M6 1v10M1 6h10'/%3E%3C/svg%3E");
 }
-:root[data-theme="dark"] select.bs-input {
+:root[data-theme="dark"] :is(.bs-select, .bs-time-input, select.bs-input) {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f2f2ee' stroke-width='1.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
 

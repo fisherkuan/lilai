@@ -12,7 +12,7 @@
 (() => {
     'use strict';
 
-    const { h, readJson, isoDate, MONTHS } = window.bookingShared;
+    const { h, readJson, isoDate, MONTHS, SPORT_CARD_MISSING } = window.bookingShared;
 
     const DEFAULTS_STORE = 'lilai.booking.defaults';
 
@@ -295,8 +295,9 @@
                 head,
                 h('button', { type: 'button', class: 'bs-person-add', text: 'Add the first person', onclick: addPerson }),
                 h('p', { class: 'bs-note', text: window.bookingPeople.loaded()
-                    ? 'Nobody in the list yet. Add a person once and their email and phone are never asked for again.'
-                    : 'Loading the people who book…' })
+                    ? 'Nobody in the list yet. Add a person once and their details are never asked for again.'
+                    : window.bookingPeople.failed() ? 'Could not load the people who book. Close this and try again.'
+                        : 'Loading the people who book…' })
             ]);
         }
 
@@ -318,10 +319,20 @@
             head,
             select,
             quotaStrip(),
+            picked && !picked.sportCardMasked
+                ? h('p', { class: 'bs-note bp-error', text: SPORT_CARD_MISSING }) : null,
+            picked && !picked.sportCardMasked
+                ? h('button', {
+                    type: 'button', class: 'btn btn-line bs-wide', text: 'Add the sport card ID',
+                    onclick: async () => {
+                        if (await window.bookingPeople.openEditor(picked)) setError(null);
+                        render();
+                    }
+                }) : null,
             // The privacy sentence sits under the contact details it is about.
             h('p', { class: 'bs-note', text: picked
-                ? `${picked.emailMasked} · ${picked.phoneMasked}. They go on KU Leuven\u2019s form and nowhere else; the board shows only the name.`
-                : 'Email and phone come with the name, never asked for twice.' })
+                ? `${picked.emailMasked} · ${picked.phoneMasked}${picked.sportCardMasked ? ` · ID\u00a0${picked.sportCardMasked}` : ''}. They go on KU Leuven\u2019s form and nowhere else; the board shows only the name.`
+                : 'Email, phone and sport card ID come with the name, never asked for twice.' })
         ]);
     }
 
@@ -726,6 +737,8 @@
      */
     function missing() {
         if (!draft.profileId) return 'Choose who the booking is for.';
+        const person = window.bookingPeople.byId(draft.profileId);
+        if (person && !person.sportCardMasked) return SPORT_CARD_MISSING;
         if (!draft.sport) return 'Type the sport.';
         if (!draft.playDate) return 'Pick the day you want to play.';
         if (!draft.startPreferred || !draft.startAlternative) return 'Pick both start times.';
@@ -824,7 +837,7 @@
             otherFacility: draft.otherFacility,
             language: 'English',
             validSportsCard: true,
-            // The server reads name, email and phone off the profile. Sending them from here
+            // The server reads name, email, phone and sport card ID off the profile. Sending them from here
             // would let a sheet opened before an edit overwrite what the address book says.
             profileId: draft.profileId,
             remarks: draft.remarks,

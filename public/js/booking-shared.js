@@ -54,5 +54,43 @@
         }
     }
 
-    window.bookingShared = { BRUSSELS, MONTHS, isoDate, h, readJson };
+    const SPORT_CARD_MISSING = 'Sport card ID missing';
+
+    /**
+     * The sport card ID field, with its own error line under it. The person editor and a
+     * booking's page both ask for it. `problem()` checks what is typed, shows what is wrong
+     * and returns it, or returns null; the server checks the same again.
+     */
+    function sportCardField(id) {
+        const error = h('p', { class: 'bs-note bp-error', id: `${id}-error`, role: 'alert', hidden: true });
+        const input = h('input', {
+            type: 'text', id, class: 'bs-input', inputmode: 'numeric', autocomplete: 'off', maxlength: '20',
+            'aria-describedby': `${id}-hint ${id}-error`
+        });
+        const show = (message) => {
+            error.textContent = message || '';
+            error.hidden = !message;
+            if (message) input.setAttribute('aria-invalid', 'true');
+            else input.removeAttribute('aria-invalid');
+        };
+        input.addEventListener('input', () => show(null));
+        const problem = () => {
+            const typed = input.value.trim();
+            const message = !typed ? SPORT_CARD_MISSING
+                : /^\d{6}$/.test(typed) ? null
+                : 'The sport card ID is a 6-digit number.';
+            show(message);
+            if (message) input.focus();
+            return message;
+        };
+        const field = h('div', { class: 'bs-field' }, [
+            h('label', { class: 'bs-label', for: id, text: 'Sport card ID' }),
+            input,
+            error,
+            h('p', { class: 'bs-note', id: `${id}-hint`, text: 'The 6-digit Person ID under My profile in KU Leuven’s online tool.' })
+        ]);
+        return { field, input, show, problem };
+    }
+
+    window.bookingShared = { BRUSSELS, MONTHS, SPORT_CARD_MISSING, isoDate, h, readJson, sportCardField };
 })();

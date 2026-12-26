@@ -74,6 +74,23 @@ const FAILURE_REPORTED_AT_SQL = `
 `;
 
 /*
+ * The sport card ID KU Leuven's form asks for ("Person ID (online tool)"), copied from the
+ * person's profile like their email and phone. NULL on a queued row means it is missing: the
+ * board says so, and the scheduler fails the row rather than send a form without it.
+ */
+const SPORT_CARD_ID_SQL = `
+    ALTER TABLE booking_queue ADD COLUMN IF NOT EXISTS sport_card_id VARCHAR(32);
+`;
+
+/*
+ * Why the last attempt did not go out (server/booking-failure.js). Set on a row that is
+ * still queued too, so a retry in progress shows what it is up against.
+ */
+const FAILURE_CAUSE_SQL = `
+    ALTER TABLE booking_queue ADD COLUMN IF NOT EXISTS failure_cause TEXT;
+`;
+
+/*
  * `not_sent` — we reached the moment and deliberately did not submit, because
  * BOOKING_SUBMIT was not set to live. It is its own status rather than a flavour of
  * `unconfirmed` because there is nothing unconfirmed about it: we know exactly what
@@ -101,10 +118,12 @@ async function createBookingSchema(client) {
     await client.query(TABLE_SQL);
     await client.query(CANCELLED_AT_SQL);
     await client.query(FAILURE_REPORTED_AT_SQL);
+    await client.query(SPORT_CARD_ID_SQL);
+    await client.query(FAILURE_CAUSE_SQL);
     await client.query(STATUS_CONSTRAINT_SQL);
     for (const sql of INDEX_SQL) {
         await client.query(sql);
     }
 }
 
-module.exports = { TABLE_SQL, CANCELLED_AT_SQL, FAILURE_REPORTED_AT_SQL, STATUS_CONSTRAINT_SQL, INDEX_SQL, createBookingSchema };
+module.exports = { TABLE_SQL, CANCELLED_AT_SQL, FAILURE_REPORTED_AT_SQL, SPORT_CARD_ID_SQL, FAILURE_CAUSE_SQL, STATUS_CONSTRAINT_SQL, INDEX_SQL, createBookingSchema };

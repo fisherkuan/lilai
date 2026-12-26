@@ -7,7 +7,7 @@
 (() => {
     'use strict';
 
-    const { h, BRUSSELS } = window.bookingShared;
+    const { h, BRUSSELS, SPORT_CARD_MISSING, readJson, sportCardField } = window.bookingShared;
 
     const OUTCOMES = {
         queued: {
@@ -100,7 +100,30 @@
             tone: 'missed',
             mark: 'half',
             headline: 'The window passed before we could send it.',
-            blurb: 'Nothing broke — the clock ran out. Once a window has fully closed the request is never submitted behind your back.'
+            blurb: 'No request went to KU Leuven. Once a window has fully closed the request is never submitted behind your back.'
+        },
+        // Tried, and stopped every time until the window closed. The cause under it says by what.
+        missed_tried: {
+            label: 'Missed',
+            tone: 'missed',
+            mark: 'half',
+            headline: 'We tried, and it never went out.',
+            blurb: 'No request went to KU Leuven, and its window has now closed.'
+        },
+        // Nothing can be sent without the ID, so it is said before the window opens.
+        queued_no_card: {
+            label: 'Waiting',
+            tone: 'muted',
+            mark: 'open',
+            headline: 'This request cannot go out yet.',
+            blurb: 'KU Leuven’s form asks for a sport card ID. Without one, this request fails when its window opens.'
+        },
+        failed_no_card: {
+            label: 'Request failed',
+            tone: 'failed',
+            mark: 'cross',
+            headline: 'It was not sent.',
+            blurb: 'KU Leuven’s form asks for a sport card ID. Add it under People on the board, then queue the slot again if its window is still open.'
         },
         cancelled: {
             label: 'Cancelled',
@@ -173,11 +196,11 @@
         if (booking.remarks) rows.splice(4, 0, ['Remarks', booking.remarks]);
 
         return h('section', { class: 'bd-card' }, [
-            // Nothing was sent for a dry run, so neither heading is true of it: what
-            // the table holds is the request that would have gone.
-            h('h2', { class: 'bd-card-title', text: booking.status === 'not_sent'
-                ? 'What we would have sent'
-                : (booking.submittedAt ? 'What we sent' : 'What we will send') }),
+            // Nothing was sent for a dry run, a missed slot or one that failed before the
+            // form: what the table holds is the request that would have gone.
+            h('h2', { class: 'bd-card-title', text: booking.status !== 'not_sent' && booking.submittedAt
+                ? 'What we sent'
+                : ['queued', 'sending'].includes(booking.status) ? 'What we will send' : 'What we would have sent' }),
             h('div', { class: 'bd-table' }, rows.map(([label, value]) => h('div', { class: 'bd-row' }, [
                 h('span', { class: 'bd-row-label', text: label }),
                 h('span', { class: 'bd-row-value', text: value })
@@ -188,9 +211,62 @@
     // The board's LIVE_WINDOW_MS (admin-bookings.js): how long "next" lasts before "catching up".
     const LIVE_WINDOW_MS = 5 * 60 * 1000;
 
+    // The server's cause for a window the scheduler never tried (server/booking-failure.js).
+    const WINDOW_PASSED = 'Window passed';
+
+    /*
+     * The whole reason, in the server's words. A row that failed before reasons were kept says
+     * that none was, and one reported by hand already says who reported it.
+     */
+    function causeLine(booking) {
+        if (booking.sportCardMissing) return SPORT_CARD_MISSING;
+        if (booking.status === 'queued') return booking.failureCause ? `Last try: ${booking.failureCause}` : null;
+        if (booking.status === 'missed' || (booking.status === 'failed' && !booking.failureReportedAt)) {
+            return booking.failureCause || 'No cause recorded';
+        }
+        return null;
+    }
+
+    /* A waiting booking without an ID takes it here: its person may be gone from the address book. */
+    function cardForm(booking) {
+        const card = sportCardField('bd-sport-card');
+        const save = h('button', { type: 'submit', class: 'btn btn-solid', text: 'Save' });
+        const form = h('form', { class: 'bd-card', novalidate: true }, [
+            h('h2', { class: 'bd-card-title', text: 'Add the sport card ID' }),
+            card.field,
+            save
+        ]);
+        if (booking.profileId) {
+            card.field.append(h('p', { class: 'bs-note', text: `Saved for ${booking.name}, and used for all their waiting bookings.` }));
+        }
+        form.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            if (card.problem()) return;
+            save.disabled = true;
+            save.textContent = 'Saving…';
+            try {
+                const data = await readJson(await fetch(`/api/bookings/${encodeURIComponent(booking.id)}/sport-card-id`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sportCardId: card.input.value.trim() })
+                }));
+                if (data.success) return init();
+                card.show(data.message || 'Could not save that.');
+            } catch (error) {
+                card.show(error.staleServer ? error.message : 'Could not reach the server. Try again.');
+            }
+            save.disabled = false;
+            save.textContent = 'Save';
+        });
+        return form;
+    }
+
     function outcomeKey(booking) {
         if (booking.status === 'failed' && booking.failureReportedAt) return 'failed_reported';
+        if (booking.status === 'failed' && booking.failureCause === SPORT_CARD_MISSING) return 'failed_no_card';
+        if (booking.status === 'missed' && booking.failureCause && booking.failureCause !== WINDOW_PASSED) return 'missed_tried';
         if (booking.status !== 'queued') return booking.status;
+        if (booking.sportCardMissing) return 'queued_no_card';
         const sinceOpen = Date.now() - new Date(booking.opensAt).getTime();
         if (sinceOpen < 0) return 'queued';
         return sinceOpen < LIVE_WINDOW_MS ? 'queued_opening' : 'queued_late';
@@ -198,6 +274,7 @@
 
     function render(booking) {
         const outcome = OUTCOMES[outcomeKey(booking)] || OUTCOMES.failed;
+        const cause = causeLine(booking);
         document.getElementById('bd-ref').textContent = `Entry ${booking.id.slice(0, 8)}`;
 
         const main = document.getElementById('bd-main');
@@ -219,8 +296,10 @@
             ]),
             h('section', { class: 'bd-headline' }, [
                 h('h2', { text: outcome.headline }),
+                cause ? h('p', { class: 'bd-cause', text: cause }) : null,
                 h('p', { text: outcome.blurb })
             ]),
+            ...(booking.sportCardMissing ? [cardForm(booking)] : []),
             timeline(booking),
             sentTable(booking)
         );

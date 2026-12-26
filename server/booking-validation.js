@@ -9,6 +9,8 @@
 
 const { parseBrusselsWallTime, openingFor, brusselsDateOf } = require('./booking-time');
 
+const { SPORT_CARD_MISSING } = require('./booking-failure');
+
 const DURATIONS = [1, 1.5, 2];
 const MIN_PLAYERS = 10;
 const LANGUAGES = ['English', 'Nederlands'];
@@ -63,6 +65,27 @@ function validPhone(phone) {
     return /^[+0-9 ()./-]+$/.test(trimmed) ? trimmed : null;
 }
 
+/*
+ * The form calls it "Person ID (online tool)" and describes it as a 6-digit number, in a
+ * whole-number field. It has no pattern or maxlength of its own, so this is the page's
+ * stated format, checked here instead of at midnight.
+ */
+function validSportCardId(id) {
+    if (typeof id !== 'string') return null;
+    const trimmed = id.trim();
+    return /^\d{6}$/.test(trimmed) ? trimmed : null;
+}
+
+/** The ID, or a BookingInputError that says whether it is missing or malformed. */
+function requireSportCardId(id) {
+    if (id === undefined || id === null || (typeof id === 'string' && id.trim() === '')) {
+        fail(SPORT_CARD_MISSING, 'sportCardId');
+    }
+    const valid = validSportCardId(id);
+    if (!valid) fail('The sport card ID is a 6-digit number.', 'sportCardId');
+    return valid;
+}
+
 class BookingInputError extends Error {
     constructor(message, field) {
         super(message);
@@ -107,8 +130,11 @@ function assertWithinSeason(playDate, seasonEndsOn) {
 /**
  * Validate a queue submission and return the normalized row to persist.
  * Throws BookingInputError with a `field` the client can highlight.
+ *
+ * `allowMissingSportCard` is for the importer alone: a booking being moved comes in without
+ * an ID and is flagged on the board, where everything else is refused.
  */
-function validateBooking(input = {}, { seasonEndsOn = null } = {}) {
+function validateBooking(input = {}, { seasonEndsOn = null, allowMissingSportCard = false } = {}) {
     const name = validName(input.name);
     if (!name) fail('Name is required, up to 100 characters.', 'name');
 
@@ -117,6 +143,10 @@ function validateBooking(input = {}, { seasonEndsOn = null } = {}) {
 
     const phone = validPhone(input.phone);
     if (!phone) fail('A valid phone number is required by the booking form.', 'phone');
+
+    const sportCardId = allowMissingSportCard && !input.sportCardId
+        ? null
+        : requireSportCardId(input.sportCardId);
 
     /*
      * The form carries a "I hold a valid sports card" box, and it is always ticked. A card
@@ -213,6 +243,7 @@ function validateBooking(input = {}, { seasonEndsOn = null } = {}) {
         nameKey: normalizeName(name),
         email,
         phone,
+        sportCardId,
         remarks,
         opensAt: opensAtInstant
     };
@@ -232,5 +263,7 @@ module.exports = {
     validName,
     validEmail,
     validPhone,
+    validSportCardId,
+    requireSportCardId,
     validateBooking
 };

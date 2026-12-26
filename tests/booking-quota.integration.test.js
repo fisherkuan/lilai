@@ -88,6 +88,7 @@ async function insert(client, overrides = {}) {
         name: 'Yuki Chen',
         email: 'yuki@student.kuleuven.be',
         phone: '+32 470 12 34 56',
+        sportCardId: '123456',
         ...rest
     });
     counter += 1;
