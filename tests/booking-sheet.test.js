@@ -25,7 +25,7 @@ async function openSheet() {
     });
     window.bookingBoard = { earliestPlayDate: () => new Date(2026, 9, 30), load() {} };
     window.bookingPeople = {
-        list: () => [], loaded: () => true, byId: () => null, readLast: () => null,
+        list: () => [], loaded: () => true, failed: () => false, byId: () => null, readLast: () => null,
         rememberLast() {}, load: async () => {}
     };
     window.eval(read('booking-shared.js'));

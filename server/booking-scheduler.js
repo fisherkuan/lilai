@@ -19,6 +19,9 @@
  */
 
 const { BookingFormClient, buildFields, buildPayload, FormChangedError } = require('./booking-form');
+const {
+    SPORT_CARD_MISSING, WINDOW_PASSED, scrub, rejectionCause, attemptCause
+} = require('./booking-failure');
 
 const TICK_MS = 15000;
 
@@ -65,27 +68,63 @@ function createScheduler({
     // start(): a connection blip at boot must not leave them `sending` until the next deploy.
     let recovered = false;
 
-    async function finish(client, id, status, note) {
+    async function finish(client, id, status, note, cause = null) {
         const result = await client.query(`
             UPDATE booking_queue
-            SET status = $2, response_note = $3, submitted_at = COALESCE(submitted_at, NOW())
+            SET status = $2, response_note = $3, failure_cause = $4,
+                submitted_at = COALESCE(submitted_at, NOW())
             WHERE id = $1
             RETURNING *
-        `, [id, status, note ? String(note).slice(0, 2000) : null]);
+        `, [id, status, note ? String(note).slice(0, 2000) : null, cause]);
         if (result.rows[0]) broadcast({ type: 'booking_update', booking: toBoardEntry(result.rows[0]) });
         return result.rows[0];
     }
 
-    async function markMissed(client, entry) {
+    /*
+     * The window closed. What the last attempt ran into is the reason, so it stays; only a
+     * row with no attempt behind it gets `cause`.
+     */
+    async function markMissed(client, entry, cause = WINDOW_PASSED) {
         const result = await client.query(`
-            UPDATE booking_queue SET status = 'missed'
+            UPDATE booking_queue SET status = 'missed', failure_cause = COALESCE(failure_cause, $2)
             WHERE id = $1 AND status = 'queued'
             RETURNING *
-        `, [entry.id]);
+        `, [entry.id, cause]);
         if (result.rows[0]) {
-            log.warn(`[bookings] ${entry.id} missed its window (${entry.sport}, ${entry.play_date})`);
+            log.warn(`[bookings] ${entry.id} missed its window (${entry.sport}, ${entry.play_date}): ${result.rows[0].failure_cause}`);
             broadcast({ type: 'booking_update', booking: toBoardEntry(result.rows[0]) });
         }
+    }
+
+    /*
+     * Nothing went out and the row stays queued; it says why while it is retried. Written
+     * only when the cause changes, so a pass every 15 seconds is not a broadcast each time.
+     */
+    async function noteAttempt(client, entry, cause) {
+        const result = await client.query(`
+            UPDATE booking_queue SET failure_cause = $2
+            WHERE id = $1 AND status = 'queued' AND failure_cause IS DISTINCT FROM $2
+            RETURNING *
+        `, [entry.id, cause]);
+        if (result.rows[0]) broadcast({ type: 'booking_update', booking: toBoardEntry(result.rows[0]) });
+    }
+
+    /*
+     * No sport card ID: the form cannot be filled, and waiting will not change that. Failed
+     * at once, before the site is asked for anything. submitted_at stays empty, because
+     * nothing was submitted. The ID is checked again in the UPDATE, so one added a moment
+     * ago wins and the row goes out on the next pass.
+     */
+    async function failWithoutCard(client, entry) {
+        const result = await client.query(`
+            UPDATE booking_queue SET status = 'failed', failure_cause = $2
+            WHERE id = $1 AND status = 'queued' AND COALESCE(sport_card_id, '') = ''
+            RETURNING *
+        `, [entry.id, SPORT_CARD_MISSING]);
+        if (result.rows.length === 0) return 'already-claimed';
+        log.error(`[bookings] ${entry.id} failed: ${SPORT_CARD_MISSING}`);
+        broadcast({ type: 'booking_update', booking: toBoardEntry(result.rows[0]) });
+        return 'no-card';
     }
 
     /*
@@ -110,14 +149,18 @@ function createScheduler({
 
     async function submitOne(client, entry) {
         const grace = settings.lateSubmissionGraceSeconds;
+        if (!entry.sport_card_id) return failWithoutCard(client, entry);
 
         // No POST has happened yet, so a failure here is free to retry on the next tick.
         const formClient = clientFactory();
-        const form = await formClient.getForm();
+        const form = await formClient.getForm().catch((error) => {
+            throw Object.assign(error, { readingForm: true });
+        });
         const values = buildFields({
             name: entry.name,
             email: entry.email,
             phone: entry.phone,
+            sportCardId: entry.sport_card_id,
             language: entry.language,
             validSportsCard: entry.valid_sports_card,
             sport: entry.sport,
@@ -136,16 +179,17 @@ function createScheduler({
 
         // The GET took time; the window may have closed while we waited.
         if (dueState(entry, now(), grace) !== 'due') {
-            await markMissed(client, entry);
+            await markMissed(client, entry, 'The window closed while the form was loading');
             return 'missed';
         }
 
         // Claim first, send second. This ordering is the whole safety story.
+        // An ID corrected while the form loaded is not claimed: the next pass sends the new one.
         const claimed = await client.query(`
             UPDATE booking_queue SET status = 'sending'
-            WHERE id = $1 AND status = 'queued'
+            WHERE id = $1 AND status = 'queued' AND sport_card_id = $2
             RETURNING *
-        `, [entry.id]);
+        `, [entry.id, entry.sport_card_id]);
         if (claimed.rows.length === 0) return 'already-claimed';
         broadcast({ type: 'booking_update', booking: toBoardEntry(claimed.rows[0]) });
 
@@ -169,8 +213,12 @@ function createScheduler({
 
         try {
             const result = await formClient.submit(form, values);
+            const cause = result.outcome === 'failed'
+                ? scrub(rejectionCause(result.status, result.html), entry)
+                : null;
+            if (cause) log.error(`[bookings] ${entry.id} failed: ${cause}`);
             await finish(client, entry.id, result.outcome,
-                `HTTP ${result.status} — ${result.outcome}`);
+                `HTTP ${result.status} — ${result.outcome}`, cause);
             return result.outcome;
         } catch (error) {
             // We got as far as sending and cannot read the answer. Never retried.
@@ -220,16 +268,20 @@ function createScheduler({
                 try {
                     const outcome = await submitOne(client, entry);
                     if (outcome === 'missed') summary.missed += 1;
+                    else if (outcome === 'no-card') summary.errors += 1;
                     else if (outcome !== 'already-claimed') summary.sent += 1;
                 } catch (error) {
                     summary.errors += 1;
+                    const message = scrub(error.message, entry);
                     if (error instanceof FormChangedError) {
                         // Loudly, and without consuming the entry: it can still go out if
                         // the form is fixed inside the grace window.
-                        log.error(`[bookings] form changed, refusing to submit: ${error.message}`);
+                        log.error(`[bookings] ${entry.id}: form changed, refusing to submit: ${message}`);
                     } else {
-                        log.error(`[bookings] ${entry.id} could not be submitted: ${error.message}`);
+                        log.error(`[bookings] ${entry.id} could not be submitted: ${message}`);
                     }
+                    await noteAttempt(client, entry, scrub(attemptCause(error), entry))
+                        .catch((failed) => log.error(`[bookings] ${entry.id}: its cause could not be saved: ${failed.message}`));
                 }
             }
         } finally {

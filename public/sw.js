@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lilai-cache-v110'; // Bumped version
+const CACHE_NAME = 'lilai-cache-v111'; // Bumped version
 const urlsToCache = [
   '/',
   '/index.html',

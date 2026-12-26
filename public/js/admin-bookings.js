@@ -23,9 +23,9 @@
      *
      * Bump it when changing anything in public/js or public/css/booking.css.
      */
-    const BUILD = '2026-10-23e';
+    const BUILD = '2026-12-26a';
 
-    const { BRUSSELS, MONTHS } = window.bookingShared;
+    const { BRUSSELS, MONTHS, SPORT_CARD_MISSING } = window.bookingShared;
     const MINUTE = 60000;
     const HOUR = 3600000;
     const DAY = 86400000;
@@ -375,6 +375,17 @@
         body.append(node('div', 'bq-title', rowTitle(entry)));
         body.append(node('div', 'bq-details', rowDetails(entry)));
 
+        // What stands between this slot and its request: no ID to send, or a failed attempt
+        // that is being retried. Each links to the page that explains it, or fixes it.
+        const trouble = entry.sportCardMissing ? SPORT_CARD_MISSING
+            : entry.failureLabel ? `Last try: ${entry.failureLabel}`
+            : null;
+        if (trouble) {
+            const link = node('a', 'bq-trouble', trouble);
+            link.href = `/admin/bookings/${entry.id}`;
+            body.append(link);
+        }
+
         // Third grid cell: its own column on desktop, stacked under the body on mobile.
         // Name, then the actions directly under it. When the slot was queued is not
         // something anyone reads a row for, and the gutter already carries the date.
@@ -527,6 +538,8 @@
         const clause = noReply ? NO_REPLY
             : entry.status === 'not_sent' ? NOT_LIVE
             : (entry.status === 'failed' && entry.failureReportedAt) ? REPORTED
+            // Why it did not go out, in the server's few words; Details has the whole reason.
+            : entry.failureLabel ? `· ${entry.failureLabel}`
             : null;
         const when = new Date(entry.submittedAt || entry.opensAt);
 

@@ -353,6 +353,19 @@
     overflow-wrap: anywhere;
 }
 
+/* A waiting slot that cannot go out as it is. The 44px tap area is around the words. */
+.bq-trouble {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -8px 0;
+    font-size: var(--meta);
+    font-weight: 600;
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
 /* Load-bearing: this line is what stops "sent" being read as "booked". Never faint. */
 .bq-outcome {
     display: flex;
@@ -1178,6 +1191,10 @@ select.bs-unit { flex: none; width: 150px; max-width: none; }
     font-size: 15px;
     color: var(--ink-2);
 }
+
+.bd-headline p.bd-cause { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+
+.bd-card .bs-field + .btn { margin-top: var(--s4); }
 
 .bd-card {
     margin-top: var(--s3);

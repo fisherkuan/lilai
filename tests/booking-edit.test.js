@@ -13,6 +13,14 @@ const STORED = {
 
 const SETTINGS = bookingSettings({});
 
+test('the sport card ID stays with its person, and never follows a change of name', () => {
+    const stored = { ...STORED, name: 'Yuki Chen', sport_card_id: '123456' };
+    assert.equal(mergeContact({}, stored).sportCardId, '123456');
+    assert.equal(mergeContact({ name: 'yuki  chen' }, stored).sportCardId, '123456');
+    assert.equal(mergeContact({ sportCardId: '654321' }, stored).sportCardId, '654321');
+    assert.equal(mergeContact({ name: 'Mia Peeters' }, stored).sportCardId, undefined);
+});
+
 // --- Contact details ---------------------------------------------------------------------
 
 test('a blank contact field keeps the one already stored', () => {

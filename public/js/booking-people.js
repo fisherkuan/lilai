@@ -1,9 +1,9 @@
 /*
  * The address book: who this board books for.
  *
- * Three facts per person — name, email, phone — kept on the server. The queue sheet used to
- * ask for all three on every request and remember them in localStorage, which meant one
- * browser knew one person and a cleared cache knew nobody. A person is entered once here
+ * Four facts per person — name, email, phone, sport card ID — kept on the server. The queue
+ * sheet used to ask for them on every request and remember them in localStorage, which meant
+ * one browser knew one person and a cleared cache knew nobody. A person is entered once here
  * and picked by name afterwards.
  *
  * Contact details arrive masked in the list on purpose; the editor reads one person in full
@@ -13,7 +13,7 @@
 (() => {
     'use strict';
 
-    const { h, readJson } = window.bookingShared;
+    const { h, readJson, sportCardField, SPORT_CARD_MISSING } = window.bookingShared;
 
     // Which person this browser picked last. A convenience, not identity — the people
     // themselves live on the server, so losing this loses one click and nothing else.
@@ -21,6 +21,7 @@
 
     let people = [];
     let loaded = false;
+    let failed = false;
     let root = null;
 
     function readLast() {
@@ -50,7 +51,8 @@
                 people = data.profiles;
                 loaded = true;
             }
-        } catch (error) { /* an empty list still offers "Add a person" */ }
+            failed = !data.success;
+        } catch (error) { failed = true; }
         return people;
     }
 
@@ -81,8 +83,31 @@
                 type: 'tel', class: 'bs-input', placeholder: '0470123456', value: ''
             });
 
-            const error = h('div', { class: 'bs-error', hidden: true });
+            const card = sportCardField('bp-sport-card');
+
+            const error = h('div', { class: 'bs-error', role: 'alert', hidden: true });
             const save = h('button', { type: 'button', class: 'btn btn-solid bs-next', text: existing ? 'Save' : 'Add' });
+
+            const fields = [
+                h('div', { class: 'bs-field' }, [
+                    h('label', { class: 'bs-label', text: 'Name' }),
+                    h('p', { class: 'bs-note bs-hint', text: 'Family name first, then given name — the order KU Leuven expects.' }),
+                    name,
+                    h('p', { class: 'bs-note', text: 'This name goes on the form, and it is what counts the two slots a week.' })
+                ]),
+                card.field,
+                h('div', { class: 'bs-field' }, [
+                    h('label', { class: 'bs-label', text: 'Email KU Leuven replies to' }),
+                    email
+                ]),
+                h('div', { class: 'bs-field' }, [
+                    h('label', { class: 'bs-label', text: 'Phone' }),
+                    phone,
+                    h('p', { class: 'bs-note', text: 'Any format KU Leuven can dial. No country code needed.' })
+                ]),
+                h('p', { class: 'bs-note', text: 'Email, phone and sport card ID never appear on the board — only the name does. They are filled into the KU Leuven form and nothing else.' })
+            ];
+            const loading = h('p', { class: 'bs-note', text: 'Loading…' });
 
             const layer = h('div', { class: 'bs-root bp-layer' }, [
                 h('div', { class: 'bs-backdrop', onclick: () => done(null) }),
@@ -90,28 +115,11 @@
                     h('header', { class: 'bs-head' }, [
                         h('div', {}, [
                             h('div', { class: 'bs-title', text: existing ? 'Edit this person' : 'Add a person' }),
-                            h('div', { class: 'bs-step', text: 'Name, email and phone — asked once' })
+                            h('div', { class: 'bs-step', text: 'Asked once, used for every booking' })
                         ]),
                         h('button', { type: 'button', class: 'bs-close icon-btn', 'aria-label': 'Close', html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>', onclick: () => done(null) })
                     ]),
-                    h('div', { class: 'bs-body' }, [
-                        h('div', { class: 'bs-field' }, [
-                            h('label', { class: 'bs-label', text: 'Name' }),
-                            h('p', { class: 'bs-note bs-hint', text: 'Family name first, then given name — the order KU Leuven expects.' }),
-                            name,
-                            h('p', { class: 'bs-note', text: 'This name goes on the form, and it is what counts the two slots a week.' })
-                        ]),
-                        h('div', { class: 'bs-field' }, [
-                            h('label', { class: 'bs-label', text: 'Email KU Leuven replies to' }),
-                            email
-                        ]),
-                        h('div', { class: 'bs-field' }, [
-                            h('label', { class: 'bs-label', text: 'Phone' }),
-                            phone,
-                            h('p', { class: 'bs-note', text: 'Any format KU Leuven can dial. No country code needed.' })
-                        ]),
-                        h('p', { class: 'bs-note', text: 'Email and phone never appear on the board — only the name does. They are filled into the KU Leuven form and nothing else.' })
-                    ]),
+                    h('div', { class: 'bs-body' }, existing ? [loading] : fields),
                     error,
                     h('div', { class: 'bs-footer' }, [
                         h('button', { type: 'button', class: 'text-btn', text: 'Cancel', onclick: () => done(null) }),
@@ -139,10 +147,12 @@
 
             save.addEventListener('click', async () => {
                 error.hidden = true;
+                if (card.problem()) return;
                 save.disabled = true;
                 save.textContent = 'Saving…';
                 const body = JSON.stringify({
-                    name: name.value.trim(), email: email.value.trim(), phone: phone.value.trim()
+                    name: name.value.trim(), email: email.value.trim(), phone: phone.value.trim(),
+                    sportCardId: card.input.value.trim()
                 });
                 try {
                     const response = await fetch(
@@ -150,7 +160,13 @@
                         { method: existing ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body }
                     );
                     const data = await readJson(response);
-                    if (!data.success) return fail(data.message || 'Could not save that.');
+                    if (!data.success) {
+                        if (data.field !== 'sportCardId') return fail(data.message || 'Could not save that.');
+                        fail('');
+                        error.hidden = true;
+                        card.show(data.message);
+                        return card.input.focus();
+                    }
                     await load();
                     done(data.profile);
                 } catch (fetchError) {
@@ -162,20 +178,36 @@
             document.body.append(layer);
 
             /*
-             * An edit starts with the contact fields blank and reads the stored ones in,
-             * so a slow network never shows an empty box that looks like a cleared value.
+             * An edit reads the stored details before it shows a single field. Empty boxes over
+             * a read that failed look like cleared values, and saving them would clear them.
              */
-            if (existing) {
-                fetch(`/api/booking-profiles/${encodeURIComponent(existing.id)}`)
-                    .then(readJson)
-                    .then((data) => {
-                        if (!data.success) return;
-                        email.value = data.profile.email;
-                        phone.value = data.profile.phone;
-                    })
-                    .catch(() => { /* the person can retype them */ });
+            async function fill() {
+                const body = layer.querySelector('.bs-body');
+                save.disabled = true;
+                body.replaceChildren(loading);
+                let profile;
+                try {
+                    const data = await readJson(await fetch(`/api/booking-profiles/${encodeURIComponent(existing.id)}`));
+                    if (!data.success) throw new Error(data.message);
+                    profile = data.profile;
+                } catch (loadError) {
+                    body.replaceChildren(
+                        h('p', { class: 'bs-note bp-error', role: 'alert', text: `Could not load ${existing.name}’s details. Nothing was changed.` }),
+                        h('button', { type: 'button', class: 'btn btn-line bs-wide', text: 'Try again', onclick: fill })
+                    );
+                    return;
+                }
+                name.value = profile.name;
+                email.value = profile.email;
+                phone.value = profile.phone;
+                card.input.value = profile.sportCardId;
+                body.replaceChildren(...fields);
+                save.disabled = false;
+                (profile.sportCardId ? name : card.input).focus();
             }
-            name.focus();
+
+            if (existing) fill();
+            else name.focus();
         });
     }
 
@@ -198,19 +230,27 @@
         body.textContent = '';
 
         if (people.length === 0) {
-            body.append(h('p', { class: 'bs-note', text: 'Nobody here yet. Add the people who book, and the request form stops asking for an email and a phone number every time.' }));
+            body.append(h('p', { class: 'bs-note', text: loaded
+                ? 'Nobody here yet. Add the people who book, and the request form stops asking for their details every time.'
+                : failed ? 'Could not load the people who book. Close this and try again.' : 'Loading…' }));
         }
 
         for (const person of people) {
             body.append(h('div', { class: 'bp-row' }, [
                 h('div', { class: 'bp-who' }, [
                     h('div', { class: 'bp-name', text: person.name }),
-                    h('div', { class: 'bp-contact', text: `${person.emailMasked} · ${person.phoneMasked}` })
+                    h('div', { class: 'bp-contact', text: `${person.emailMasked} · ${person.phoneMasked}${person.sportCardMasked ? ` · ID\u00a0${person.sportCardMasked}` : ''}` }),
+                    person.sportCardMasked ? null : h('div', { class: 'bp-contact bp-error', text: SPORT_CARD_MISSING })
                 ]),
                 h('div', { class: 'bp-acts' }, [
                     h('button', {
                         type: 'button', class: 'bs-swap', text: 'Edit',
-                        onclick: async () => { if (await openEditor(person)) renderManager(); }
+                        onclick: async () => {
+                            if (!await openEditor(person)) return;
+                            renderManager();
+                            // An ID reaches the bookings still waiting, so the board changed too.
+                            if (window.bookingBoard) window.bookingBoard.load();
+                        }
                     }),
                     h('button', {
                         type: 'button', class: 'bp-remove', text: 'Remove',
@@ -300,6 +340,7 @@
     window.bookingPeople = {
         load, list, byId, openEditor, openManager,
         loaded: () => loaded,
+        failed: () => failed,
         readLast, rememberLast
     };
 })();

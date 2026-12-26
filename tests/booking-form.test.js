@@ -31,6 +31,7 @@ function entry(overrides = {}) {
         name: 'Yuki Chen',
         email: 'yuki@student.kuleuven.be',
         phone: '+32 470 12 34 56',
+        sportCardId: '123456',
         language: 'English',
         validSportsCard: true,
         sport: 'Badminton',
@@ -111,9 +112,28 @@ test('the field map matches the form widget names exactly', () => {
     assert.deepEqual(Object.keys(fields).sort(), [
         'aantal-spelers', 'aantal-uren-1:list', 'ander-sportveld-sportzaal',
         'indoor-of-outdoor', 'ja-ik-heb-een-geldige-sportkaart:list', 'naam',
-        'opmerkingen', 'replyto', 'sportveld', 'taal:list',
+        'opmerkingen', 'person_id', 'replyto', 'sportveld', 'taal:list',
         'telefoon-of-gsm-nummer', 'tijdstip-voorkeur-1', 'tijdstip-voorkeur-2', 'welke-sport'
     ].map((name) => PREFIX + name).sort());
+});
+
+test('the sport card ID goes into the field KU Leuven added in December 2026', () => {
+    const payload = buildPayload(parseForm(FIXTURE), buildFields(entry()));
+    assert.equal(payload[`${PREFIX}person_id`], '123456');
+    assert.throws(() => buildFields(entry({ sportCardId: null })), /Sport card ID missing/);
+});
+
+test('every field the live form marks as required has a value in the payload', () => {
+    const form = parseForm(FIXTURE);
+    const payload = buildPayload(form, buildFields(entry()));
+    const required = Object.keys(form.controls).filter((name) => 'required' in form.controls[name]);
+    assert.ok(required.includes(`${PREFIX}person_id`));
+    for (const name of required) assert.ok(payload[name], `${name} is required and empty`);
+});
+
+test('an error page in place of the form names its status, not a changed form', async () => {
+    const client = new BookingFormClient({ fetchImpl: async () => new Response('<h1>Onderhoud</h1>', { status: 503 }) });
+    await assert.rejects(client.getForm(), { name: 'SiteStatusError', message: 'Site answered HTTP 503' });
 });
 
 test('both start times go out as local wall time with no offset', () => {

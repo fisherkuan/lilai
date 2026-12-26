@@ -10,7 +10,8 @@ const http = require('http');
 const WebSocket = require('ws');
 
 const { weekBounds } = require('./booking-time');
-const { validateBooking, BookingInputError } = require('./booking-validation');
+const { validateBooking, requireSportCardId, BookingInputError } = require('./booking-validation');
+const { failureLabel } = require('./booking-failure');
 const { QUOTA_PER_WEEK, countHeld, quotaFor, reportFailure } = require('./booking-quota');
 const { bookingSettings, sampleSendAfter, graceDeadline } = require('./booking-settings');
 const { createBookingSchema } = require('./booking-schema');
@@ -39,7 +40,7 @@ const { readBankDetails, renderEpcQrSvg } = require('./donation-bank');
 const { createSeriesSchema, toSeriesView, LIST_SQL: SERIES_LIST_SQL, ONE_SQL: SERIES_ONE_SQL } = require('./booking-series');
 const feedback = require('./feedback');
 const {
-    createProfileSchema, publicProfile, fullProfile, validateProfile
+    createProfileSchema, publicProfile, fullProfile, validateProfile, fillSportCardId, saveBookingSportCardId
 } = require('./booking-profiles');
 
 // Load environment variables
@@ -1667,7 +1668,13 @@ function toBoardEntry(row) {
         sendAfter: row.send_after,
         queuedAt: row.queued_at,
         queuedBy: row.queued_by,
-        submittedAt: row.submitted_at
+        submittedAt: row.submitted_at,
+        // Whether the ID is there, never the ID.
+        sportCardMissing: row.status === 'queued' && !row.sport_card_id,
+        // Why it did not go out, in a few words; a waiting row has one only after an attempt.
+        failureLabel: ['failed', 'missed'].includes(row.status) || (row.status === 'queued' && row.failure_cause)
+            ? failureLabel(row.failure_cause)
+            : null
     };
 }
 
@@ -1732,14 +1739,15 @@ async function queueOccurrence(client, entry, { queuedBy, profileId, seriesId })
             id, sport, play_date, start_preferred, start_alternative, duration_hours,
             players, indoor_outdoor, facility, other_facility, language, valid_sports_card,
             name, name_key, email, phone, remarks, queued_by, opens_at, send_after,
-            profile_id, series_id, status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, 'queued')
+            profile_id, series_id, sport_card_id, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, 'queued')
         RETURNING *
     `, [
         uuidv4(), entry.sport, entry.playDate, entry.startPreferred, entry.startAlternative, entry.durationHours,
         entry.players, entry.indoorOutdoor, entry.facility, entry.otherFacility, entry.language,
         entry.validSportsCard, entry.name, entry.nameKey, entry.email, entry.phone, entry.remarks,
-        queuedBy, entry.opensAt, sampleSendAfter(entry.opensAt, BOOKING_SETTINGS), profileId, seriesId
+        queuedBy, entry.opensAt, sampleSendAfter(entry.opensAt, BOOKING_SETTINGS), profileId, seriesId,
+        entry.sportCardId
     ]);
     return toBoardEntry(inserted.rows[0]);
 }
@@ -2051,7 +2059,7 @@ app.put('/api/booking-series/:id', async (req, res) => {
          */
         if (!profileId) {
             const stored = await pool.query(
-                'SELECT name, email, phone FROM booking_queue WHERE series_id = $1 ORDER BY play_date DESC LIMIT 1',
+                'SELECT name, email, phone, sport_card_id FROM booking_queue WHERE series_id = $1 ORDER BY play_date DESC LIMIT 1',
                 [req.params.id]
             );
             if (stored.rowCount > 0) body = mergeContact(body, stored.rows[0]);
@@ -2175,14 +2183,17 @@ app.put('/api/booking-series/:id', async (req, res) => {
                         players = $6, indoor_outdoor = $7, facility = $8, other_facility = $9,
                         language = $10, valid_sports_card = $11, name = $12, name_key = $13,
                         email = $14, phone = $15, remarks = $16, opens_at = $17, send_after = $18,
-                        profile_id = $19
+                        profile_id = $19, sport_card_id = $20,
+                        -- A cause belongs to the window it was met in.
+                        failure_cause = CASE WHEN opens_at = $17 THEN failure_cause END
                     WHERE id = $1 AND status = 'queued'
                     RETURNING *
                 `, [
                     standing.id, entry.sport, entry.startPreferred, entry.startAlternative, entry.durationHours,
                     entry.players, entry.indoorOutdoor, entry.facility, entry.otherFacility, entry.language,
                     entry.validSportsCard, entry.name, entry.nameKey, entry.email, entry.phone, entry.remarks,
-                    entry.opensAt, sendAfterForEdit(standing, entry.opensAt, settings), profileId
+                    entry.opensAt, sendAfterForEdit(standing, entry.opensAt, settings), profileId,
+                    entry.sportCardId
                 ]);
                 if (updated.rowCount > 0) kept.push(toBoardEntry(updated.rows[0]));
                 continue;
@@ -2240,7 +2251,7 @@ app.put('/api/booking-series/:id', async (req, res) => {
 /*
  * The address book.
  *
- * Three facts per person, kept on the server so they survive a cleared cache and reach
+ * Four facts per person, kept on the server so they survive a cleared cache and reach
  * every device. No login guards these routes, by the same decision the rest of this app
  * makes: it is a small community board, and a profile is an address book entry, not an
  * account. What the routes DO protect is bulk contact details — the list masks them, and
@@ -2287,11 +2298,11 @@ app.post('/api/booking-profiles', async (req, res) => {
     const client = await pool.connect();
     try {
         const result = await client.query(
-            `INSERT INTO booking_profiles (id, name, name_key, email, phone)
-             VALUES ($1, $2, $3, $4, $5)
+            `INSERT INTO booking_profiles (id, name, name_key, email, phone, sport_card_id)
+             VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (name_key) DO NOTHING
              RETURNING *`,
-            [uuidv4(), person.name, person.nameKey, person.email, person.phone]
+            [uuidv4(), person.name, person.nameKey, person.email, person.phone, person.sportCardId]
         );
         // The conflict is on the folded name — the same key the weekly quota counts on —
         // so the answer has to name the person who already holds it, not the spelling typed.
@@ -2318,6 +2329,9 @@ app.post('/api/booking-profiles', async (req, res) => {
  * Editing a profile changes what the NEXT request will carry. Bookings already queued keep
  * the details they were made with: the row the scheduler posts has to be the row someone
  * read and approved, and history has to say what was actually sent.
+ *
+ * The sport card ID is the exception (fillSportCardId): a wrong or missing one can only make
+ * a request fail, so a correction reaches every booking of theirs still waiting.
  */
 app.put('/api/booking-profiles/:id', async (req, res) => {
     let person;
@@ -2332,11 +2346,13 @@ app.put('/api/booking-profiles/:id', async (req, res) => {
 
     const client = await pool.connect();
     try {
+        await client.query('BEGIN');
         const clash = await client.query(
             'SELECT name FROM booking_profiles WHERE name_key = $1 AND id <> $2',
             [person.nameKey, req.params.id]
         );
         if (clash.rowCount > 0) {
+            await client.query('ROLLBACK');
             return res.status(409).json({
                 success: false,
                 reason: 'already_exists',
@@ -2346,13 +2362,20 @@ app.put('/api/booking-profiles/:id', async (req, res) => {
         }
         const result = await client.query(
             `UPDATE booking_profiles
-             SET name = $1, name_key = $2, email = $3, phone = $4, updated_at = NOW()
+             SET name = $1, name_key = $2, email = $3, phone = $4, sport_card_id = $6, updated_at = NOW()
              WHERE id = $5 RETURNING *`,
-            [person.name, person.nameKey, person.email, person.phone, req.params.id]
+            [person.name, person.nameKey, person.email, person.phone, req.params.id, person.sportCardId]
         );
-        if (result.rowCount === 0) return res.status(404).json({ success: false, message: 'No such person' });
+        if (result.rowCount === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ success: false, message: 'No such person' });
+        }
+        const filled = await fillSportCardId(client, req.params.id, person.sportCardId);
+        await client.query('COMMIT');
+        for (const row of filled) broadcast({ type: 'booking_update', booking: toBoardEntry(row) });
         res.json({ success: true, profile: fullProfile(result.rows[0]) });
     } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
         console.error('Error updating booking profile:', error);
         res.status(500).json({ success: false, message: 'Internal server error' });
     } finally {
@@ -2425,9 +2448,9 @@ app.get('/api/bookings/form-options', async (req, res) => {
 });
 
 /*
- * A request that names a profile takes its name, email and phone from the server.
+ * A request that names a profile takes its name, email, phone and sport card ID from the server.
  *
- * The profile is the one place those three facts are edited, so letting a client override
+ * The profile is the one place those facts are edited, so letting a client override
  * them would reintroduce exactly the drift profiles exist to remove. A request with no
  * profileId still carries its own contact details — the import path and any older client
  * work unchanged.
@@ -2441,7 +2464,11 @@ async function applyProfile(body) {
     }
     const person = result.rows[0];
     return {
-        body: { ...body, name: person.name, email: person.email, phone: person.phone },
+        // Without an ID on the profile this reads as missing, whatever the request carried.
+        body: {
+            ...body, name: person.name, email: person.email, phone: person.phone,
+            sportCardId: person.sport_card_id
+        },
         profileId
     };
 }
@@ -2627,11 +2654,12 @@ app.put('/api/bookings/:id', async (req, res) => {
         let entry;
         let profileId = before.profile_id;
         try {
-            // A profile named in the edit replaces all three contact facts at once; without
-            // one, blank fields keep what is already stored.
+            // A profile named in the edit replaces every contact fact at once; without one,
+            // blank fields keep what is already stored.
             const resolved = await applyProfile(req.body);
             if (resolved.profileId) profileId = resolved.profileId;
-            entry = validateBooking(mergeContact(resolved.body, before), { seasonEndsOn: settings.seasonEndsOn });
+            const merged = resolved.profileId ? resolved.body : mergeContact(resolved.body, before);
+            entry = validateBooking(merged, { seasonEndsOn: settings.seasonEndsOn });
         } catch (error) {
             await client.query('ROLLBACK');
             if (error instanceof BookingInputError) {
@@ -2679,7 +2707,9 @@ app.put('/api/bookings/:id', async (req, res) => {
                 duration_hours = $6, players = $7, indoor_outdoor = $8, facility = $9,
                 other_facility = $10, language = $11, valid_sports_card = $12,
                 name = $13, name_key = $14, email = $15, phone = $16, remarks = $17,
-                opens_at = $18, send_after = $19, profile_id = $20
+                opens_at = $18, send_after = $19, profile_id = $20, sport_card_id = $21,
+                -- A cause belongs to the window it was met in.
+                failure_cause = CASE WHEN opens_at = $18 THEN failure_cause END
             WHERE id = $1 AND status = 'queued'
             RETURNING *
         `, [
@@ -2687,7 +2717,7 @@ app.put('/api/bookings/:id', async (req, res) => {
             entry.durationHours, entry.players, entry.indoorOutdoor, entry.facility,
             entry.otherFacility, entry.language, entry.validSportsCard,
             entry.name, entry.nameKey, entry.email, entry.phone, entry.remarks,
-            entry.opensAt, sendAfter, profileId
+            entry.opensAt, sendAfter, profileId, entry.sportCardId
         ]);
 
         await client.query('COMMIT');
@@ -2724,11 +2754,54 @@ app.get('/api/bookings/:id', async (req, res) => {
                 language: row.language,
                 validSportsCard: row.valid_sports_card,
                 // Operator-facing only, and never the raw response body.
-                responseNote: row.response_note
+                responseNote: row.response_note,
+                // The whole reason, for this page only. Null on a row from before causes were kept.
+                failureCause: row.failure_cause
             }
         });
     } catch (error) {
         console.error('Error reading booking:', error);
+        res.status(500).json({ success: false, message: 'Internal server error' });
+    } finally {
+        client.release();
+    }
+});
+
+/*
+ * Give a waiting booking its sport card ID, from its own page. Needed when its person has
+ * left the address book: no profile is left to add the ID to.
+ */
+app.put('/api/bookings/:id/sport-card-id', async (req, res) => {
+    let sportCardId;
+    try {
+        sportCardId = requireSportCardId(req.body.sportCardId);
+    } catch (error) {
+        if (!(error instanceof BookingInputError)) throw error;
+        return res.status(400).json({ success: false, message: error.message, field: error.field });
+    }
+
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const found = await client.query('SELECT id, status, profile_id FROM booking_queue WHERE id = $1', [req.params.id]);
+        if (found.rowCount === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ success: false, message: 'No such entry' });
+        }
+        if (found.rows[0].status !== 'queued') {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+                success: false,
+                message: `That entry is ${found.rows[0].status}. Only a waiting one can still be changed.`
+            });
+        }
+        const filled = await saveBookingSportCardId(client, found.rows[0], sportCardId);
+        await client.query('COMMIT');
+        for (const row of filled) broadcast({ type: 'booking_update', booking: toBoardEntry(row) });
+        res.json({ success: true, filled: filled.length });
+    } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Error saving a sport card ID:', error);
         res.status(500).json({ success: false, message: 'Internal server error' });
     } finally {
         client.release();

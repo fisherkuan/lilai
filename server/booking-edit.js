@@ -7,6 +7,7 @@
  */
 
 const { sampleSendAfter } = require('./booking-settings');
+const { normalizeName } = require('./booking-validation');
 
 /**
  * Fill in contact details the edit form could not show.
@@ -20,11 +21,14 @@ const { sampleSendAfter } = require('./booking-settings');
  */
 function mergeContact(body, stored) {
     const supplied = (value) => typeof value === 'string' && value.trim() !== '';
+    // The ID is one person's: naming someone else must not send their request on it.
+    const samePerson = !supplied(body.name) || normalizeName(body.name) === normalizeName(stored.name);
     return {
         ...body,
         name: supplied(body.name) ? body.name : stored.name,
         email: supplied(body.email) ? body.email : stored.email,
-        phone: supplied(body.phone) ? body.phone : stored.phone
+        phone: supplied(body.phone) ? body.phone : stored.phone,
+        sportCardId: supplied(body.sportCardId) || !samePerson ? body.sportCardId : stored.sport_card_id
     };
 }
 

@@ -20,6 +20,7 @@ function good(overrides = {}) {
         name: 'Yuki Chen',
         email: 'yuki@student.kuleuven.be',
         phone: '+32 470 12 34 56',
+        sportCardId: '123456',
         remarks: '',
         ...overrides
     };
@@ -168,6 +169,23 @@ test('a usable email is required — it is where KU Leuven replies', () => {
     assert.equal(fieldOf(good({ email: 'yuki' })), 'email');
     assert.equal(fieldOf(good({ email: 'yuki@kuleuven' })), 'email');
     assert.equal(fieldOf(good({ email: '' })), 'email');
+});
+
+test('the sport card ID is required, and is the 6-digit number the form describes', () => {
+    assert.equal(validateBooking(good({ sportCardId: ' 012345 ' })).sportCardId, '012345');
+    for (const none of [undefined, null, '', '  ']) {
+        assert.throws(() => validateBooking(good({ sportCardId: none })),
+            { field: 'sportCardId', message: 'Sport card ID missing' });
+    }
+    for (const wrong of ['12345', '1234567', 'r0123456', '12 345', 123456]) {
+        assert.throws(() => validateBooking(good({ sportCardId: wrong })),
+            { field: 'sportCardId', message: /6-digit/ });
+    }
+});
+
+test('only the importer may bring a booking in without a sport card ID', () => {
+    assert.equal(validateBooking(good({ sportCardId: null }), { allowMissingSportCard: true }).sportCardId, null);
+    assert.throws(() => validateBooking(good({ sportCardId: 'abc' }), { allowMissingSportCard: true }), /6-digit/);
 });
 
 test('a name is required and is capped', () => {
