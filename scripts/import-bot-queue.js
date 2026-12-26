@@ -10,14 +10,20 @@
  * not made; refusing them here would silently drop about forty of them. Everything queued
  * through the sheet afterwards is still gated, including for the same name.
  *
+ * The sport card ID comes from the saved person with the same name, and the booking is linked
+ * to them. With no such person, or none on file for them, the booking still comes across: the
+ * board shows "Sport card ID missing" on it until someone adds one.
+ *
  *   node scripts/import-bot-queue.js <bot-queue.json>            # dry run, prints the plan
  *   node scripts/import-bot-queue.js <bot-queue.json> --write    # actually insert
  */
 require('dotenv').config();
 const fs = require('fs');
 const { Pool } = require('pg');
-const { validateBooking, BookingInputError } = require('../server/booking-validation');
+const { validateBooking, normalizeName, BookingInputError } = require('../server/booking-validation');
 const { createBookingSchema } = require('../server/booking-schema');
+const { createProfileTables } = require('../server/booking-profiles');
+const { SPORT_CARD_MISSING } = require('../server/booking-failure');
 
 const file = process.argv[2];
 const write = process.argv.includes('--write');
@@ -37,7 +43,7 @@ const pool = new Pool({
  * create a combination the sheet would have refused. */
 function check(booking) {
     try {
-        validateBooking(booking);
+        validateBooking(booking, { allowMissingSportCard: true });
         return null;
     } catch (error) {
         if (error instanceof BookingInputError) return `${error.field}: ${error.message}`;
@@ -56,6 +62,7 @@ function check(booking) {
     const client = await pool.connect();
     try {
         await createBookingSchema(client);
+        await createProfileTables(client);
 
         const existing = await client.query(
             'SELECT id FROM booking_queue WHERE id = ANY($1)', [bookings.map((b) => b.id)]);
@@ -63,6 +70,14 @@ function check(booking) {
         const fresh = bookings.filter((b) => !known.has(b.id));
 
         console.log(`${bookings.length} in file · ${known.size} already in the queue · ${fresh.length} to insert`);
+        const saved = await client.query('SELECT id, name_key, sport_card_id FROM booking_profiles');
+        const people = new Map(saved.rows.map((row) => [row.name_key, row]));
+        const personOf = (b) => people.get(normalizeName(b.name));
+        const cardOf = (b) => b.sportCardId || personOf(b)?.sport_card_id || null;
+
+        for (const b of fresh.filter((row) => row.status === 'queued' && !cardOf(row))) {
+            console.log(`${b.id} ${b.playDate} ${b.sport}: ${SPORT_CARD_MISSING}`);
+        }
         const counts = fresh.reduce((acc, b) => ({ ...acc, [b.status]: (acc[b.status] || 0) + 1 }), {});
         console.log('by status:', counts);
         if (fresh.length) {
@@ -77,15 +92,15 @@ function check(booking) {
 
         let inserted = 0;
         for (const b of fresh) {
-            const entry = validateBooking(b);
+            const entry = validateBooking({ ...b, sportCardId: cardOf(b) }, { allowMissingSportCard: true });
             const sendAfter = new Date(new Date(b.opensAt).getTime() + (b.sendAfterSeconds || 0) * 1000);
             await client.query(`
                 INSERT INTO booking_queue (
                     id, sport, play_date, start_preferred, start_alternative, duration_hours,
                     players, indoor_outdoor, facility, other_facility, language, valid_sports_card,
                     name, name_key, email, phone, remarks, queued_by, opens_at, send_after,
-                    status, submitted_at, response_note
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+                    status, submitted_at, response_note, profile_id, sport_card_id
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
                 ON CONFLICT (id) DO NOTHING
             `, [
                 b.id, entry.sport, entry.playDate, entry.startPreferred, entry.startAlternative,
@@ -93,7 +108,8 @@ function check(booking) {
                 entry.otherFacility, entry.language, entry.validSportsCard,
                 entry.name, entry.nameKey, entry.email, entry.phone, entry.remarks,
                 'import:sports-booking-bot', entry.opensAt, sendAfter,
-                b.status, b.submittedAt || null, b.responseNote || null
+                b.status, b.submittedAt || null, b.responseNote || null,
+                personOf(b)?.id || null, entry.sportCardId
             ]);
             inserted += 1;
         }

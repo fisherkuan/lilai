@@ -43,7 +43,10 @@ function* eachTag(html) {
     const pattern = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
     let match;
     while ((match = pattern.exec(html)) !== null) {
-        yield { closing: match[1] === '/', name: match[2].toLowerCase(), rawAttrs: match[3] };
+        yield {
+            closing: match[1] === '/', name: match[2].toLowerCase(), rawAttrs: match[3],
+            start: match.index, end: pattern.lastIndex
+        };
     }
 }
 
@@ -126,10 +129,13 @@ function buildFields(entry) {
     if (!entry.startAlternative) {
         throw new Error('A second preferred time is required before building the POST');
     }
+    if (!entry.sportCardId) throw new Error('Sport card ID missing');
     const { formStamp } = require('./booking-time');
 
     const values = {
         'naam': entry.name,
+        // "Person ID (online tool)" on the form, required since December 2026.
+        'person_id': entry.sportCardId,
         'replyto': entry.email,
         'telefoon-of-gsm-nummer': entry.phone,
         'taal:list': entry.language,
@@ -156,6 +162,15 @@ class FormChangedError extends Error {
     constructor(message) {
         super(message);
         this.name = 'FormChangedError';
+    }
+}
+
+/** The site answered the form's address with an error page, so there is no form to read. */
+class SiteStatusError extends Error {
+    constructor(status) {
+        super(`Site answered HTTP ${status}`);
+        this.name = 'SiteStatusError';
+        this.status = status;
     }
 }
 
@@ -348,6 +363,7 @@ class BookingFormClient {
             method: 'GET',
             headers: { 'Cache-Control': 'no-cache' }
         });
+        if (response.status >= 400) throw new SiteStatusError(response.status);
         return parseForm(response.html);
     }
 
@@ -377,7 +393,10 @@ module.exports = {
     SUBMIT,
     RESET,
     FormChangedError,
+    SiteStatusError,
     CookieJar,
+    eachTag,
+    parseAttrs,
     decodeEntities,
     parseForm,
     readFormOptions,

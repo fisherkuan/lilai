@@ -53,15 +53,16 @@
 - `GET /api/bookings` - Board data: `queued[]`, `history[]`, `historyHasMore`, `quotaPerWeek`. Params: `limit`, `before=<ISO>`
 - `GET /api/bookings/quota?name=` - Live quota tally for a typed name
 - `GET /api/bookings/form-options` - Sports and facilities read from the live KU Leuven form, plus `seasonEndsOn`
-- `GET|POST /api/booking-profiles`, `GET|PUT|DELETE /api/booking-profiles/:id` - The address book. The list masks email and phone; only a single read returns them in full
-- `POST /api/bookings` - Queue a slot. `profileId` takes name/email/phone from the address book; `repeat: {every, unit, weekdays, until}` expands into one row per occurrence and answers with `created[]` and `skipped[]`
+- `GET|POST /api/booking-profiles`, `GET|PUT|DELETE /api/booking-profiles/:id` - The address book. The list masks email, phone and `sportCardId` (last 3 characters, null when missing); only a single read returns them in full. `sportCardId` (6 digits) is required on a write, and a `PUT` copies it to the person's waiting bookings
+- `POST /api/bookings` - Queue a slot. `profileId` takes name/email/phone/`sportCardId` from the address book; without it the request carries its own, `sportCardId` included (400 "Sport card ID missing"); `repeat: {every, unit, weekdays, until}` expands into one row per occurrence and answers with `created[]` and `skipped[]`
 - `GET /api/bookings/repeat-preview` - What a rule would expand to. The sheet's preview, so it cannot promise a date the server refuses
 - `GET /api/booking-series` - Recurring schedules with their tallies
 - `GET /api/booking-series/:id` - One schedule plus a template occurrence, which is what the edit sheet opens from
 - `PUT /api/booking-series/:id` - Change the rule, the details, or both. Reconciles the queue against the new rule: a queued occurrence the rule still wants is updated in place and keeps its id, one it no longer wants is cancelled, a newly wanted date is queued. Anything already sent is never touched
 - `POST /api/booking-series/:id/cancel-remaining` - Cancel every occurrence not yet sent; reports how many had already gone
 - `POST /api/booking-series/:id/restore-remaining` - Undo that, inside the undo window
-- `GET /api/bookings/:id` - One entry, including what was submitted
+- `GET /api/bookings/:id` - One entry, including what was submitted and the whole `failureCause`
+- `PUT /api/bookings/:id/sport-card-id` - `{sportCardId}` for a waiting booking: saved on its person and their waiting bookings, or on the booking alone when it has no person
 - `PUT /api/bookings/:id` - Edit a queued entry. Re-validated whole; the send delay is re-rolled only when the opening moves
 - `POST /api/bookings/:id/restore` - Undo a cancellation inside the undo window, without a quota check
 - `DELETE /api/bookings/:id` - Cancel a queued entry (used by the quota swap)
